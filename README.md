@@ -1,62 +1,128 @@
-<a href="https://chat.vercel.ai/">
-  <img alt="Next.js 14 and App Router-ready AI chatbot." src="app/(chat)/opengraph-image.png">
-  <h1 align="center">Chat SDK</h1>
-</a>
+<img alt="AI Chatbot with Report Generation" src="app/(chat)/opengraph-image.png" />
 
-<p align="center">
-    Chat SDK is a free, open-source template built with Next.js and the AI SDK that helps you quickly build powerful chatbot applications.
-</p>
+## Overview
 
-<p align="center">
-  <a href="https://chat-sdk.dev"><strong>Read Docs</strong></a> ·
-  <a href="#features"><strong>Features</strong></a> ·
-  <a href="#model-providers"><strong>Model Providers</strong></a> ·
-  <a href="#deploy-your-own"><strong>Deploy Your Own</strong></a> ·
-  <a href="#running-locally"><strong>Running locally</strong></a>
-</p>
-<br/>
+This project is a Next.js AI chatbot with integrated long-running report generation. It uses the Vercel AI SDK for chat and tool calls, Google Gemini 2.5 for language models, Trigger.dev v4 for background workflows, and Server‑Sent Events (SSE) for live progress updates.
 
-## Features
+### Key capabilities
 
-- [Next.js](https://nextjs.org) App Router
-  - Advanced routing for seamless navigation and performance
-  - React Server Components (RSCs) and Server Actions for server-side rendering and increased performance
-- [AI SDK](https://sdk.vercel.ai/docs)
-  - Unified API for generating text, structured objects, and tool calls with LLMs
-  - Hooks for building dynamic chat and generative user interfaces
-  - Supports xAI (default), OpenAI, Fireworks, and other model providers
-- [shadcn/ui](https://ui.shadcn.com)
-  - Styling with [Tailwind CSS](https://tailwindcss.com)
-  - Component primitives from [Radix UI](https://radix-ui.com) for accessibility and flexibility
-- Data Persistence
-  - [Neon Serverless Postgres](https://vercel.com/marketplace/neon) for saving chat history and user data
-  - [Vercel Blob](https://vercel.com/storage/blob) for efficient file storage
-- [Auth.js](https://authjs.dev)
-  - Simple and secure authentication
+- Conversational chat with streaming and tool calling
+- Generate structured artifacts (text, code, images, sheets)
+- Background healthcare research report generation with live progress (SSE)
+- Authentication with email/password and guest mode
+- File uploads, document editing, and suggestions
 
-## Model Providers
+## Tech stack
 
-This template ships with [xAI](https://x.ai) `grok-2-1212` as the default chat model. However, with the [AI SDK](https://sdk.vercel.ai/docs), you can switch LLM providers to [OpenAI](https://openai.com), [Anthropic](https://anthropic.com), [Cohere](https://cohere.com/), and [many more](https://sdk.vercel.ai/providers/ai-sdk-providers) with just a few lines of code.
+- **Framework**: Next.js App Router, React Server Components
+- **AI**: Vercel AI SDK (`ai`), Google Gemini 2.5
+- **Workflows**: Trigger.dev v4
+- **Auth**: NextAuth (Credentials + Guest)
+- **UI**: Tailwind CSS, shadcn/ui, Radix UI
+- **Storage/Infra (optional)**: Supabase, R2-compatible object storage
 
-## Deploy Your Own
+## Getting started
 
-You can deploy your own version of the Next.js AI Chatbot to Vercel with one click:
+### Prerequisites
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fvercel%2Fai-chatbot&env=AUTH_SECRET&envDescription=Learn+more+about+how+to+get+the+API+Keys+for+the+application&envLink=https%3A%2F%2Fgithub.com%2Fvercel%2Fai-chatbot%2Fblob%2Fmain%2F.env.example&demo-title=AI+Chatbot&demo-description=An+Open-Source+AI+Chatbot+Template+Built+With+Next.js+and+the+AI+SDK+by+Vercel.&demo-url=https%3A%2F%2Fchat.vercel.ai&products=%5B%7B%22type%22%3A%22integration%22%2C%22protocol%22%3A%22ai%22%2C%22productSlug%22%3A%22grok%22%2C%22integrationSlug%22%3A%22xai%22%7D%2C%7B%22type%22%3A%22integration%22%2C%22protocol%22%3A%22storage%22%2C%22productSlug%22%3A%22neon%22%2C%22integrationSlug%22%3A%22neon%22%7D%2C%7B%22type%22%3A%22integration%22%2C%22protocol%22%3A%22storage%22%2C%22productSlug%22%3A%22upstash-kv%22%2C%22integrationSlug%22%3A%22upstash%22%7D%2C%7B%22type%22%3A%22blob%22%7D%5D)
+- Node 18+ and pnpm
+- API keys for Google Generative AI (and optionally Helicone for logging)
 
-## Running locally
+### Setup
 
-You will need to use the environment variables [defined in `.env.example`](.env.example) to run Next.js AI Chatbot. It's recommended you use [Vercel Environment Variables](https://vercel.com/docs/projects/environment-variables) for this, but a `.env` file is all that is necessary.
-
-> Note: You should not commit your `.env` file or it will expose secrets that will allow others to control access to your various AI and authentication provider accounts.
-
-1. Install Vercel CLI: `npm i -g vercel`
-2. Link local instance with Vercel and GitHub accounts (creates `.vercel` directory): `vercel link`
-3. Download your environment variables: `vercel env pull`
+1. Create a `.env` file with the variables below.
+2. Install dependencies and start dev server:
 
 ```bash
 pnpm install
 pnpm dev
 ```
 
-Your app template should now be running on [localhost:3000](http://localhost:3000).
+App runs on `http://localhost:3000`.
+
+## Environment variables
+
+Minimal required:
+
+- `AUTH_SECRET`: NextAuth secret
+- `GOOGLE_API_KEY`: Google Generative AI API key (AI SDK)
+
+Common/optional:
+
+- `GOOGLE_GENERATIVE_AI_API_KEY`: Google key used by some Trigger.dev tasks
+- `HELICONE_API_KEY`: Enable Helicone proxy/logging for Google models
+- `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`: Supabase (client features)
+- `URL` or `NEXT_PUBLIC_BASE_URL`: Base URL for links in tasks
+- `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`: Object storage for HTML/PDF outputs
+- `EXASEARCH_API_KEY`: Web research (exa)
+- `SSE_POLL_INTERVAL_MS`: Report SSE poll interval (default 5000)
+- `LOG_LEVEL`: `DEBUG`/`INFO`/`WARN`/`ERROR` (defaults to env-aware)
+- `VERBOSE_DEBUG`: `true` to log summarized message details in chat API
+
+Keep secrets out of version control.
+
+## Scripts
+
+- `pnpm dev`: Start Next.js in dev mode
+- `pnpm build`: Build
+- `pnpm start`: Start production server
+- `pnpm lint`: ESLint + Biome lint (write)
+- `pnpm format`: Biome format
+- `pnpm test`: Run Playwright tests
+- `pnpm trigger:dev`: Run Trigger.dev locally
+- `pnpm trigger:deploy`: Deploy Trigger.dev tasks
+
+## Core flows
+
+### Chat
+
+The chat endpoint streams assistant responses and can invoke tools like `createDocument`, `updateDocument`, `requestSuggestions`, `getWeather`, and `triggerReportGeneration`.
+
+- Model provider is configured in `lib/ai/providers.ts` (Google Gemini 2.5 by default)
+- Models are selected via `lib/ai/models.ts`
+
+### Report generation
+
+Long-running healthcare research reports are orchestrated with Trigger.dev tasks in `lib/trigger/*` and streamed to the UI via SSE.
+
+- Orchestration and progress metadata in tasks such as `generateReport` and `generateReportTitle`
+- SSE endpoint deduplicates updates and sends heartbeats to keep the connection alive
+
+## API routes (selected)
+
+- `POST /app/(chat)/api/chat/route.ts`: Chat streaming with tools
+- `GET  /app/(chat)/api/chat/[id]/stream/route.ts`: Resume recent assistant message stream
+- `GET  /app/api/reports/[reportId]/stream/route.ts`: SSE progress for reports
+- `GET  /app/api/html/[filename]/route.ts`: Serve generated HTML report
+- `POST /app/(chat)/api/files/upload/route.ts`: File upload
+- `POST /app/(chat)/api/document/route.ts`: Document operations
+- `GET  /app/(auth)/api/auth/[...nextauth]/route.ts`: NextAuth
+- `POST /app/(auth)/api/auth/guest/route.ts`: Guest sign-in
+
+Browse `app/(chat)/api/*` and `app/api/*` for the full set.
+
+## Trigger.dev
+
+- Config: `trigger.config.ts` — update `project` with your Trigger.dev project ID
+- Tasks live under `lib/trigger/*` (e.g., `generateReport.ts`, `aiModel.ts`)
+- Start the local worker:
+
+```bash
+pnpm trigger:dev
+```
+
+Deploy tasks when ready:
+
+```bash
+pnpm trigger:deploy
+```
+
+## Development notes
+
+- Authentication: Credentials (email/password) and `guest` provider; see `app/(auth)/auth.ts`
+- Supabase: Client is initialized in `lib/ai/supabase/client.ts` using public URL/anon key
+- Logging: Controlled via `LOG_LEVEL` and `VERBOSE_DEBUG`
+
+## License
+
+MIT
