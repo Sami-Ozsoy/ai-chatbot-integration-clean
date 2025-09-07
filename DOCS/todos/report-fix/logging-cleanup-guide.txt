@@ -1,0 +1,211 @@
+===============================================================================
+DEEPRESEARCH.TS LOGGING CLEANUP GUIDE
+===============================================================================
+Date: January 2025
+File: /lib/trigger/deepResearch.ts
+Purpose: Remove excessive and redundant logging while maintaining essential visibility
+
+===============================================================================
+PROBLEM OVERVIEW
+===============================================================================
+
+The deepResearch.ts file currently contains excessive logging that makes it difficult to:
+1. Follow the actual execution flow
+2. Debug real issues when they occur
+3. Maintain clean production logs
+4. Understand what's actually happening vs debug noise
+
+Current issues:
+- ~100+ console.log statements throughout the file
+- Multiple debug dumps of the same data
+- Verbose facility context strings (600+ lines) being built just for logging
+- Individual logs for items that should be batched
+- Redundant status updates logged both to console and metadata
+
+===============================================================================
+CLEANUP OBJECTIVES
+===============================================================================
+
+1. Reduce log volume by ~60-70%
+2. Keep only essential operational milestones
+3. Maintain error visibility
+4. Remove all debug-specific logging
+5. Consolidate repetitive logs into summaries
+
+===============================================================================
+SPECIFIC CHANGES TO MAKE
+===============================================================================
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 1: FACILITY LOOKUP LOGGING (Lines 408-518)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+REMOVE these logs:
+- Line 415: console.log("Status (child):", statusUpdate);
+- Line 418-424: console.log("🔍 Facility Lookup Parameters:", {...});
+- Line 434-441: console.log("📊 Facility Lookup Result:", {...});
+- Lines 446-447: console.log(`📊 [DEBUG] Full facility lookup output:`); logTruncated(output);
+- Lines 453-454: console.log(`🏢 [DEBUG] Found facilities before mapping:`); logTruncated(foundFacilities);
+- Lines 461-464: All [DEBUG] logs with logTruncated calls
+- Lines 470-473: Individual facility logging loop
+- Line 491: console.log("Status (child):", statusUpdate);
+- Line 503: console.log("Status (child):", statusUpdate);
+- Line 516: console.log("Status (child) - Exception:", statusUpdate);
+
+KEEP these logs (but simplify):
+- Line 466: console.log("✅ Facilities found:", research.facilityData.length);
+  Change to: console.log(`✅ Found ${research.facilityData.length}/${payload.facilities.length} facilities`);
+- Line 475: console.log("✅ Comparison matrix generated");
+- Line 493: console.error("❌ Facility lookup failed or returned no data");
+- Line 506: console.error("💥 Facility lookup exception:", error);
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 2: QUESTION GENERATION (Lines 520-761)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+REMOVE entirely:
+- Lines 557-659: The ENTIRE facilitiesContext building block - this is only used for the prompt, not for logging
+- Line 661: console.log(`📄 [DEBUG] Enhanced facilitiesContext with complete data`);
+- Line 667: console.log(`🗺️ [DEBUG] Location string: ${locationStr}`);
+- Lines 668-669: console.log(`📊 [DEBUG] Research area context:`); logTruncated(...);
+- Lines 755-758: Individual question logging loop
+
+KEEP but simplify:
+- Lines 752-754: Consolidate to single line:
+  console.log(`✅ Generated ${object.questions.length} research questions`);
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 3: ENRICHMENT RESEARCH (Lines 763-968)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+REMOVE these logs:
+- Line 773: console.log("Status (child):", initialStatus);
+- Line 788: console.log("Status (child) - Questions generated:", questionStatus);
+- Line 796: console.log("Questions:", enrichmentQueries);
+- Line 804: console.log("Status (child):", searchStartStatus);
+- Line 828: console.log("Status (child) - Batch execution starting:", batchStartStatus);
+- Line 848: console.log("Status (child) - Batch completed:", batchCompleteStatus);
+- Lines 862-864: "Queued X results" log inside the loop
+- Lines 928-932: Individual query success logs inside the loop
+- Line 964-967: console.log("Status (child) - Final:", {...});
+
+KEEP these logs:
+- Line 793-795: Combine into one line:
+  console.log(`📋 Generated ${enrichmentQueries.length} questions for web research`);
+- Line 817-819: Keep but simplify to:
+  console.log(`🚀 Executing ${enrichmentQueries.length} searches in parallel`);
+- Line 837-839: Simplify to:
+  console.log(`✅ Completed ${batchResults.runs.length} searches`);
+- Line 866-869: Keep error warning for failed searches
+- Line 903: Keep but simplify:
+  console.log(`Generating learnings for ${learningTasks.length} results`);
+
+After the loop (around line 933), ADD a single summary:
+  console.log(`✅ Web enrichment complete: ${research.searchResults.length} results, ${research.learnings.length} insights`);
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 4: DATA FINALIZATION (Lines 970-994)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+REMOVE:
+- Line 983: console.log("Status (child):", completionStatus);
+
+KEEP:
+- Line 993: console.log(`Research completed in ${durationSec} seconds`);
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 5: ENHANCE RESEARCH DATA (Lines 996-1124)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+REMOVE:
+- Lines 997-998: console.log(`🔍 [DEBUG] enhanceResearchData - Input research structure:`); logTruncated(research);
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 6: PROCESS SEARCH RESULTS (Lines 1129-1154)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+REMOVE:
+- Line 1133: console.log(`Processing ${searchResults.length} results for query: ${query}`);
+- Line 1152: console.log(`Found ${relevantResults.length} relevant results out of ${searchResults.length}`);
+
+These are called in parallel many times and create too much noise.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 7: EVALUATE RESULT (Lines 1157-1212)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+REMOVE:
+- Line 1163: console.log(`Skipping result with insufficient content: ${result.title}`);
+
+KEEP:
+- Line 1208: console.error(`Error evaluating result for query "${query}":`, error);
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SECTION 8: ORCHESTRATOR LOGGING (Lines 81-313)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+KEEP these (they're important milestones):
+- Line 138: console.log("🚀 Starting Step 1: Getting research data...");
+- Line 186: console.log("✅ Step 1 COMPLETE");
+- Line 202: console.log("🚀 Starting Step 2: Generating report...");
+- Line 224: console.log("✅ Step 2 COMPLETE");
+- Line 229: console.log("🚀 Starting Step 3: Creating HTML report...");
+- Line 273: console.log("🎉 ALL 3 STEPS COMPLETE! SUCCESS!");
+
+REMOVE these (redundant or debug):
+- Lines 176-184: The entire dataSummary object and its logging
+- Lines 187-199: All the detailed research summary logs
+- Lines 274-275: console.log("html.output.htmlLocation-->>", ...);
+
+===============================================================================
+IMPLEMENTATION APPROACH
+===============================================================================
+
+1. Start from the top of the file and work downward
+2. For each section, remove the specified logs
+3. Where indicated, replace verbose logs with concise summaries
+4. Test after each major section to ensure nothing breaks
+5. Keep all error logging intact
+6. Keep metadata.set() calls - only remove console.log statements
+
+===============================================================================
+EXPECTED OUTCOME
+===============================================================================
+
+Before: ~100+ log statements producing 500+ lines of output per run
+After: ~20-30 log statements producing ~50 lines of output per run
+
+The logs should show:
+- Clear pipeline progression (Step 1, 2, 3)
+- Facility lookup results summary
+- Web search execution summary
+- Final completion status
+- Any errors that occur
+
+The logs should NOT show:
+- Debug data dumps
+- Individual item processing within loops
+- Redundant status updates
+- Full data structures
+- [DEBUG] prefixed logs
+
+===============================================================================
+TESTING AFTER CLEANUP
+===============================================================================
+
+1. Run a single facility search and verify key milestones are logged
+2. Run a multi-facility search and verify batch operations are summarized
+3. Trigger an error condition and verify errors are still logged
+4. Check that the total log output is significantly reduced
+5. Ensure no functional changes - only logging changes
+
+===============================================================================
+NOTES FOR IMPLEMENTER
+===============================================================================
+
+- DO NOT remove metadata.set() or metadata.parent.set() calls - these are for UI progress
+- DO NOT remove error logging - we need to see when things fail
+- DO NOT change any functional code - only remove/modify console.log statements
+- If unsure about a log, err on the side of removing it
+- Focus on keeping only "milestone" logs that show major state transitions
+- Remember: The goal is clarity, not verbosity

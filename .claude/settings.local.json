@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm install:*)",
+      "Bash(npm uninstall:*)",
+      "Bash(rm:*)",
+      "Bash(npm run build:*)",
+      "WebSearch",
+      "mcp__pg-local-raw_data__list_objects",
+      "mcp__pg-local-raw_data__get_object_details",
+      "mcp__pg-local-raw_data__execute_sql",
+      "mcp__pg-local-raw_data__list_schemas"
+    ],
+    "deny": []
+  },
+  "enableAllProjectMcpServers": true,
+  "enabledMcpjsonServers": [
+    "supabase"
+  ]
+}

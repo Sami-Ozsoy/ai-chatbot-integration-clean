@@ -1,0 +1,912 @@
+===============================================================================
+HEALTHCARE REPORT PIPELINE IMPROVEMENT - IMPLEMENTATION GUIDE
+===============================================================================
+Last Updated: January 2025
+Purpose: Step-by-step guide to fix context propagation and improve report quality
+
+===============================================================================
+PREREQUISITE UNDERSTANDING
+===============================================================================
+
+1. Read these files first to understand the current system:
+   - /DOCS/HEALTHCARE_RESEARCH_PIPELINE_GUIDE.md (full system overview)
+   - /lib/trigger/deepResearch.ts (main orchestrator)
+   - /lib/trigger/facilityLookup.ts (database queries)
+   - /lib/trigger/generateReport.ts (report generation)
+   - /lib/trigger/generateSummary.ts (summary - TO BE REMOVED)
+
+2. Understand the current flow:
+   deepResearchOrchestrator → deepResearch → facilityLookup + web search
+   → generateReport → generateSummary → PDF generation
+
+3. Key problem: Rich data collected but only fragments passed to AI models
+
+===============================================================================
+IMPLEMENTATION STEPS (IN ORDER)
+===============================================================================
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+STEP 1: REMOVE SUMMARY GENERATION STEP
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+File: /lib/trigger/deepResearch.ts
+Location: Lines 196-218 (Step 3: Generate summary)
+
+Actions:
+1. Comment out or remove the entire Step 3 block
+2. Remove the generateSummary import at the top
+3. Update Step 4 to use reportContent directly instead of summaryContent
+
+Changes needed:
+```typescript
+// REMOVE THIS BLOCK (lines 196-218):
+// Step 3: Generate summary
+console.log("🚀 Starting Step 3: Generating summary...");
+const summary = await generateSummary.triggerAndWait({...});
+// ... etc
+
+// MODIFY Step 4 (around line 230):
+// OLD:
+const completeContent = `
+<div class="executive-summary">
+  ${cleanSummaryContent}
+</div>`;
+
+// NEW:
+const completeContent = reportContent; // Use report directly
+```
+
+Update return statement (around line 300):
+```typescript
+// Remove summary from return
+return {
+  message: "🎉 SUCCESS! All steps completed. PDF ready for download!",
+  pdfKey: pdfName,
+  status: status,
+  research: researchResult?.output || researchResult,
+  report: reportContent,
+  // summary: summaryContent, // REMOVE THIS LINE
+  pdf: pdfResult,
+};
+```
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+STEP 2: CREATE FACILITY CONTEXT HELPER FUNCTIONS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Create new file: /lib/trigger/facilityContextHelpers.ts
+
+Content structure:
+```typescript
+// Helper to extract complete facility profile with ALL data
+export function extractCompleteFacilityProfile(facility: any) {
+  return {
+    // Basic info
+    name: facility.basic_info?.name || 'Unknown',
+    type: facility.basic_info?.type,
+    operationalStatus: facility.basic_info?.operational_status,
+    
+    // Location with distance
+    location: {
+      fullAddress: facility.location?.address_full,
+      street: facility.location?.street,
+      city: facility.location?.city,
+      state: facility.location?.state,
+      zip: facility.location?.zip,
+      coordinates: facility.location?.coordinates,
+      distanceMiles: facility.distance_miles // From search results
+    },
+    
+    // ALL ratings (not just Google)
+    ratings: {
+      google: {
+        rating: facility.ratings?.google_rating,
+        reviews: facility.ratings?.google_reviews,
+        originalRating: facility.ratings?.original_rating,
+        originalReviews: facility.ratings?.original_reviews
+      },
+      cms: facility.cms_data ? {
+        overallRating: facility.cms_data.overall_rating,
+        healthInspectionRating: facility.cms_data.health_inspection_rating,
+        qualityRating: facility.cms_data.quality_rating,
+        staffingRating: facility.cms_data.staffing_rating
+      } : null
+    },
+    
+    // Complete pricing breakdown
+    pricing: {
+      min: facility.pricing?.min,
+      max: facility.pricing?.max,
+      formatted: facility.pricing?.formatted,
+      // Add pricing tiers if available
+    },
+    
+    // ALL amenities and services (not truncated)
+    services: {
+      keyFeatures: facility.services?.key_features || [],
+      careServices: facility.services?.care_services || [],
+      typesOfCare: facility.services?.types_of_care || [],
+      amenities: facility.services?.amenities || [],
+      activities: facility.services?.activities || [],
+      dining: facility.services?.dining || [],
+      petPolicy: facility.services?.pet_policy || []
+    },
+    
+    // ALL reviews with full text
+    reviews: facility.google_reviews?.map(review => ({
+      rating: review.rating,
+      text: review.text,
+      publishTime: review.publish_time,
+      relativeTime: review.relative_time,
+      authorName: review.author_name
+    })) || [],
+    
+    // ALL FAQs (these reveal concerns!)
+    faqs: facility.faqs?.map(faq => ({
+      question: faq.question,
+      answer: faq.answer
+    })) || [],
+    
+    // Descriptions including pros/cons
+    descriptions: {
+      short: facility.descriptions?.short,
+      long: facility.descriptions?.long,
+      pros: facility.descriptions?.pros || [],
+      cons: facility.descriptions?.cons || []
+    },
+    
+    // Contact info
+    contact: {
+      phone: facility.contact?.phone,
+      website: facility.contact?.website || facility.google_data?.website_url
+    },
+    
+    // Media descriptions (can hint at facility features)
+    media: facility.media?.images?.map(img => ({
+      caption: img.caption,
+      category: img.category
+    })) || []
+  };
+}
+
+// Helper to analyze reviews for insights
+export function analyzeReviewsForInsights(reviews: any[]) {
+  if (!reviews || reviews.length === 0) return null;
+  
+  const insights = {
+    recentReviews: reviews.slice(0, 3), // Most recent 3
+    commonThemes: [],
+    concernsMentioned: [],
+    strengthsMentioned: [],
+    averageRating: 0,
+    temporalTrend: null // Are reviews improving or declining?
+  };
+  
+  // Extract themes from review text
+  reviews.forEach(review => {
+    // Look for keywords indicating concerns
+    const concernKeywords = ['concern', 'problem', 'issue', 'disappointed', 'poor', 'bad'];
+    const strengthKeywords = ['excellent', 'great', 'wonderful', 'caring', 'clean', 'professional'];
+    
+    // Simple keyword analysis (could be enhanced)
+    concernKeywords.forEach(keyword => {
+      if (review.text?.toLowerCase().includes(keyword)) {
+        insights.concernsMentioned.push({
+          keyword,
+          context: review.text.substring(0, 200),
+          rating: review.rating
+        });
+      }
+    });
+    
+    strengthKeywords.forEach(keyword => {
+      if (review.text?.toLowerCase().includes(keyword)) {
+        insights.strengthsMentioned.push({
+          keyword,
+          context: review.text.substring(0, 200),
+          rating: review.rating
+        });
+      }
+    });
+  });
+  
+  return insights;
+}
+
+// Helper to extract concerns from FAQs
+export function extractConcernsFromFAQs(faqs: any[]) {
+  if (!faqs || faqs.length === 0) return [];
+  
+  // FAQs often address common concerns
+  const concernPatterns = [
+    { pattern: /cost|price|afford|expense/i, category: 'cost_concerns' },
+    { pattern: /staff|nurse|care|attention/i, category: 'staffing_concerns' },
+    { pattern: /safe|secure|wander|lock/i, category: 'safety_concerns' },
+    { pattern: /visit|family|guest/i, category: 'visitation_concerns' },
+    { pattern: /meal|food|diet|nutrition/i, category: 'dining_concerns' },
+    { pattern: /medica|drug|prescri/i, category: 'medication_concerns' }
+  ];
+  
+  return faqs.map(faq => {
+    const categories = concernPatterns
+      .filter(p => p.pattern.test(faq.question))
+      .map(p => p.category);
+    
+    return {
+      question: faq.question,
+      answer: faq.answer,
+      concernCategories: categories
+    };
+  });
+}
+
+// Helper to create information gap analysis
+export function identifyInformationGaps(facilityData: any, userPriorities: string[]) {
+  const gaps = {
+    missingCriticalInfo: [],
+    outdatedInfo: [],
+    needsVerification: [],
+    questionsToAsk: []
+  };
+  
+  // Check for missing critical information
+  const criticalFields = [
+    { field: 'staffing_ratio', path: 'staffing?.ratio', question: 'What is the current staff-to-resident ratio?' },
+    { field: 'recent_inspections', path: 'inspections?.recent', question: 'What were the results of recent state inspections?' },
+    { field: 'waitlist_status', path: 'availability?.waitlist', question: 'Is there currently a waitlist?' },
+    { field: 'insurance_accepted', path: 'payment?.insurance', question: 'Which insurance plans are accepted?' }
+  ];
+  
+  criticalFields.forEach(item => {
+    if (!getNestedValue(facilityData, item.path)) {
+      gaps.missingCriticalInfo.push(item.field);
+      gaps.questionsToAsk.push(item.question);
+    }
+  });
+  
+  // Check if reviews are recent (within 6 months)
+  if (facilityData.reviews?.length > 0) {
+    const newestReview = facilityData.reviews[0];
+    const reviewDate = new Date(newestReview.publishTime);
+    const sixMonthsAgo = new Date();
+    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+    
+    if (reviewDate < sixMonthsAgo) {
+      gaps.outdatedInfo.push('reviews');
+      gaps.questionsToAsk.push('Are there any recent changes since the last reviews?');
+    }
+  }
+  
+  // Check user priorities against available data
+  userPriorities.forEach(priority => {
+    const priorityMap = {
+      'staff-to-resident ratio': 'staffing information',
+      'quality of care': 'recent quality metrics',
+      'amenities': null, // Usually available
+      'cost transparency': 'detailed pricing breakdown'
+    };
+    
+    if (priorityMap[priority] && !facilityData[priority]) {
+      gaps.needsVerification.push(priorityMap[priority]);
+    }
+  });
+  
+  return gaps;
+}
+
+// Helper to get nested object values safely
+function getNestedValue(obj: any, path: string) {
+  return path.split('.').reduce((curr, prop) => curr?.[prop], obj);
+}
+```
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+STEP 3: ENHANCE QUESTION GENERATION WITH FULL CONTEXT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+File: /lib/trigger/deepResearch.ts
+Function: generateEnrichmentQuestions (lines ~508-605)
+
+Current issue: Only passes basic facility info (name, rating, 5 amenities)
+Goal: Pass ALL facility data to generate better questions
+
+Changes needed:
+
+1. Import the new helper functions at the top:
+```typescript
+import { 
+  extractCompleteFacilityProfile, 
+  analyzeReviewsForInsights,
+  extractConcernsFromFAQs,
+  identifyInformationGaps 
+} from './facilityContextHelpers';
+```
+
+2. Rebuild the facilitiesContext with complete data:
+```typescript
+const generateEnrichmentQuestions = async (research: Research, payload: any): Promise<string[]> => {
+  // ... existing session ID code ...
+  
+  // Extract complete profiles for all facilities
+  const enrichedFacilities = research.facilityData.map(facility => 
+    extractCompleteFacilityProfile(facility)
+  );
+  
+  // Analyze reviews for patterns
+  const reviewInsights = research.facilityData.map(facility => 
+    analyzeReviewsForInsights(facility.google_reviews)
+  );
+  
+  // Extract FAQ concerns
+  const faqConcerns = research.facilityData.map(facility => 
+    extractConcernsFromFAQs(facility.faqs)
+  );
+  
+  // Identify information gaps
+  const informationGaps = research.facilityData.map(facility => 
+    identifyInformationGaps(facility, payload.userPreferences.priorities)
+  );
+  
+  // Build rich context for question generation
+  const facilitiesContext = enrichedFacilities.map((facility, index) => {
+    const insights = reviewInsights[index];
+    const concerns = faqConcerns[index];
+    const gaps = informationGaps[index];
+    
+    return `
+Facility ${index + 1}: ${facility.name}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+BASIC INFO:
+- Location: ${facility.location.fullAddress} (${facility.location.distanceMiles} miles away)
+- Type: ${facility.type}
+- Phone: ${facility.contact.phone}
+- Website: ${facility.contact.website}
+
+RATINGS & REVIEWS:
+- Google: ${facility.ratings.google.rating} ⭐ (${facility.ratings.google.reviews} reviews)
+${facility.ratings.cms ? `- CMS Ratings: Overall ${facility.ratings.cms.overallRating}⭐, Health ${facility.ratings.cms.healthInspectionRating}⭐` : '- No CMS data (not skilled nursing)'}
+
+RECENT REVIEWS (Last 3):
+${insights?.recentReviews?.map((r, i) => `
+  Review ${i+1} (${r.rating}⭐, ${r.relativeTime}): "${r.text?.substring(0, 150)}..."
+`).join('\n') || 'No recent reviews'}
+
+REVIEW INSIGHTS:
+- Concerns mentioned: ${insights?.concernsMentioned?.map(c => c.keyword).join(', ') || 'None identified'}
+- Strengths mentioned: ${insights?.strengthsMentioned?.map(s => s.keyword).join(', ') || 'None identified'}
+
+PRICING:
+- Range: ${facility.pricing.formatted}
+- Min: $${facility.pricing.min}
+- Max: $${facility.pricing.max}
+
+COMPLETE SERVICES & AMENITIES:
+- Key Features: ${facility.services.keyFeatures.join(', ')}
+- Care Services (${facility.services.careServices.length} total): ${facility.services.careServices.slice(0, 10).join(', ')}...
+- Amenities (${facility.services.amenities.length} total): ${facility.services.amenities.slice(0, 10).join(', ')}...
+- Activities (${facility.services.activities.length} total): ${facility.services.activities.slice(0, 10).join(', ')}...
+- Dining Options: ${facility.services.dining.join(', ')}
+- Pet Policy: ${facility.services.petPolicy.join(', ')}
+
+FREQUENTLY ASKED QUESTIONS (reveals common concerns):
+${concerns?.map((faq, i) => `
+  Q${i+1}: "${faq.question}"
+  Categories: ${faq.concernCategories.join(', ') || 'general'}
+  A: "${faq.answer?.substring(0, 100)}..."
+`).join('\n') || 'No FAQs available'}
+
+PROS & CONS (from facility descriptions):
+Pros: ${facility.descriptions.pros?.slice(0, 3).map(p => `"${p.substring(0, 100)}..."`).join('; ') || 'Not specified'}
+Cons: ${facility.descriptions.cons?.slice(0, 3).map(c => `"${c.substring(0, 100)}..."`).join('; ') || 'Not specified'}
+
+INFORMATION GAPS IDENTIFIED:
+- Missing: ${gaps?.missingCriticalInfo?.join(', ') || 'None'}
+- Outdated: ${gaps?.outdatedInfo?.join(', ') || 'None'}
+- Needs verification: ${gaps?.needsVerification?.join(', ') || 'None'}
+`;
+  }).join('\n\n');
+  
+  // Update the prompt with richer context
+  const { object } = await generateObject({
+    model: mainModel,
+    headers: trackingHeaders,
+    prompt: `Generate 5-8 highly specific, actionable questions for web research based on the comprehensive facility data below.
+
+**CONTEXT:**
+Original Query: "${research.query}"
+Location: ${locationStr}
+Care Type: ${payload.userPreferences.careType}
+Budget: $${payload.userPreferences.budget.min} - $${payload.userPreferences.budget.max}
+User Priorities: ${payload.userPreferences.priorities.join(', ')}
+
+**DETAILED FACILITY PROFILES WITH INSIGHTS:**
+${facilitiesContext}
+
+**AREA MARKET CONTEXT:**
+Total facilities: ${research.areaContext?.summary?.total_facilities}
+Average rating: ${research.areaContext?.summary?.avg_google_rating}
+Price distribution: ${JSON.stringify(research.areaContext?.price_ranges)}
+
+**INSTRUCTIONS FOR QUESTION GENERATION:**
+
+1. ADDRESS SPECIFIC CONCERNS from reviews and FAQs:
+   - If reviews mention staffing issues, ask about recent staffing changes
+   - If FAQs ask about costs, investigate hidden fees
+   - If cons mention specific problems, research current status
+
+2. FILL INFORMATION GAPS:
+   - Focus on missing critical information identified above
+   - Update outdated information (reviews older than 6 months)
+   - Verify claims that seem inconsistent
+
+3. INVESTIGATE RECENT CHANGES:
+   - Ask about changes since the oldest review date
+   - Research any recent inspections or violations
+   - Check for management or ownership changes
+
+4. ALIGN WITH USER PRIORITIES:
+   - For "staff-to-resident ratio": Get specific current numbers
+   - For "quality of care": Find recent inspection reports
+   - For "amenities": Verify what's actually included vs. extra cost
+
+5. GENERATE COMPARATIVE INSIGHTS:
+   - How does this facility compare to area averages?
+   - What makes this facility unique in the market?
+   - Are the prices justified by the amenities offered?
+
+Generate questions that web search can definitively answer with current information.`,
+    schema: z.object({
+      questions: z.array(z.object({
+        question: z.string(),
+        rationale: z.string(),
+        category: z.enum(["facility_quality", "safety_compliance", "costs_pricing", "family_experience"]),
+        targetedInsight: z.string().describe("What specific unknown we're trying to uncover")
+      })).min(5).max(8)
+    }),
+  });
+  
+  // Log the enhanced questions with their targeted insights
+  console.log(`✅ Generated ${object.questions.length} targeted research questions`);
+  object.questions.forEach((q, i) => {
+    console.log(`${i + 1}. [${q.category}] ${q.question}`);
+    console.log(`   Target: ${q.targetedInsight}`);
+  });
+  
+  return object.questions.map(q => q.question);
+};
+```
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+STEP 4: ENHANCE REPORT GENERATION WITH COMPLETE CONTEXT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+File: /lib/trigger/generateReport.ts
+
+Goal: Create the FINAL comprehensive report (no summary step after this)
+
+1. Update the HEALTHCARE_SYSTEM_PROMPT to include all sections:
+```typescript
+const HEALTHCARE_COMPREHENSIVE_PROMPT = `You are an expert healthcare facility analyst. Generate a COMPLETE, ready-to-share facility report.
+
+**CRITICAL REQUIREMENTS:**
+1. This is the FINAL report - include executive summary, comparison tables, and recommendations
+2. Use ALL provided data - don't truncate or summarize
+3. Create actual comparison tables with real data (no placeholders)
+4. Include "Analyst Picks" section with Closest, Best Overall, and Best Value
+5. Quote actual reviews and FAQs
+6. Highlight both strengths AND concerns
+
+**REPORT STRUCTURE:**
+
+<h1>Healthcare Facility Research Report</h1>
+
+<h2>Executive Summary</h2>
+[Brief overview, key findings, top recommendation with clear rationale]
+
+<h2>Quick Comparison Table</h2>
+<table border="1" style="width:100%; border-collapse: collapse;">
+<thead>
+  <tr>
+    <th>Facility</th>
+    <th>Distance</th>
+    <th>Google Rating</th>
+    <th>Price Range</th>
+    <th>Key Strengths</th>
+    <th>Concerns</th>
+  </tr>
+</thead>
+<tbody>
+  [ACTUAL DATA - one row per facility]
+</tbody>
+</table>
+
+<h2>Our Recommendations</h2>
+<div class="analyst-picks">
+  <h3>🏆 Best Overall</h3>
+  [Facility name, specific reasons from data]
+  
+  <h3>📍 Closest Option</h3>
+  [Facility name, distance, pros/cons]
+  
+  <h3>💰 Best Value</h3>
+  [Facility name, price vs amenities analysis]
+</div>
+
+<h2>Detailed Facility Profiles</h2>
+[For each facility, include ALL of:]
+- Complete ratings (Google + CMS if available)
+- ALL amenities and services (full lists)
+- Recent reviews with quotes
+- FAQs that reveal concerns
+- Pricing breakdown
+- Pros and cons from descriptions
+
+<h2>Key Insights from Research</h2>
+- Recent developments from web research
+- Patterns from reviews
+- Market comparison insights
+- Red flags or concerns identified
+
+<h2>Questions to Ask During Visits</h2>
+[Based on information gaps and concerns identified]
+
+<h2>Next Steps</h2>
+[Specific actionable recommendations]
+
+Remember: Families need comprehensive information to make life-changing decisions. Include everything.`;
+```
+
+2. Completely rewrite generateHealthcareFacilityPrompt function:
+```typescript
+const generateHealthcareFacilityPrompt = (topic: string, reportType: string, researchData: any) => {
+  // Import helper functions
+  const enrichedFacilities = researchData.facilityData.map(facility => 
+    extractCompleteFacilityProfile(facility)
+  );
+  
+  return `Generate a comprehensive healthcare facility ${reportType} report on "${topic}".
+
+**COMPLETE FACILITY DATA:**
+${enrichedFacilities.map((facility, index) => {
+  return `
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+FACILITY ${index + 1}: ${facility.name}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+LOCATION & CONTACT:
+- Address: ${facility.location.fullAddress}
+- Distance: ${facility.location.distanceMiles} miles
+- Phone: ${facility.contact.phone}
+- Website: ${facility.contact.website}
+
+RATINGS:
+- Google: ${facility.ratings.google.rating} ⭐ (${facility.ratings.google.reviews} reviews)
+${facility.ratings.cms ? `- CMS Overall: ${facility.ratings.cms.overallRating} ⭐
+- CMS Health Inspection: ${facility.ratings.cms.healthInspectionRating} ⭐
+- CMS Quality: ${facility.ratings.cms.qualityRating} ⭐
+- CMS Staffing: ${facility.ratings.cms.staffingRating} ⭐` : '- No CMS ratings (not skilled nursing)'}
+
+PRICING:
+- Range: ${facility.pricing.formatted}
+- Starting at: $${facility.pricing.min}/month
+- Up to: $${facility.pricing.max}/month
+
+ALL ${facility.reviews.length} GOOGLE REVIEWS:
+${facility.reviews.map((review, i) => `
+Review ${i+1} (${review.rating}⭐, ${review.relativeTime}):
+"${review.text}"
+---`).join('\n')}
+
+ALL ${facility.faqs.length} FREQUENTLY ASKED QUESTIONS:
+${facility.faqs.map((faq, i) => `
+Q${i+1}: ${faq.question}
+A: ${faq.answer}
+---`).join('\n')}
+
+COMPLETE AMENITIES (${facility.services.amenities.length} total):
+${facility.services.amenities.join(', ')}
+
+COMPLETE CARE SERVICES (${facility.services.careServices.length} total):
+${facility.services.careServices.join(', ')}
+
+ACTIVITIES OFFERED (${facility.services.activities.length} total):
+${facility.services.activities.join(', ')}
+
+DINING OPTIONS:
+${facility.services.dining.join(', ')}
+
+PET POLICY:
+${facility.services.petPolicy.join(', ')}
+
+FACILITY DESCRIPTIONS:
+Short: ${facility.descriptions.short}
+Long: ${facility.descriptions.long}
+
+IDENTIFIED STRENGTHS (from facility):
+${facility.descriptions.pros.map((pro, i) => `${i+1}. ${pro}`).join('\n')}
+
+IDENTIFIED CONCERNS (from facility):
+${facility.descriptions.cons.map((con, i) => `${i+1}. ${con}`).join('\n')}
+`;
+}).join('\n\n')}
+
+**AREA MARKET ANALYSIS:**
+${JSON.stringify(researchData.areaContext, null, 2)}
+
+**WEB RESEARCH FINDINGS:**
+Total sources analyzed: ${researchData.searchResults?.length || 0}
+
+${researchData.learnings?.map((learning, i) => `
+Finding ${i+1}: ${learning.learning}
+Source: ${researchData.searchResults?.[i]?.url || 'Web research'}
+Follow-up needed: ${learning.followUpQuestions.join('; ')}
+`).join('\n')}
+
+**USER CONTEXT:**
+- Budget: $${researchData.userPreferences?.budget?.min} - $${researchData.userPreferences?.budget?.max}
+- Care Type: ${researchData.userPreferences?.careType}
+- Priorities: ${researchData.userPreferences?.priorities?.join(', ')}
+- Location: ${researchData.location?.value}, ${researchData.location?.state}
+
+**COMPARISON DATA:**
+${researchData.comparisonMatrix ? JSON.stringify(researchData.comparisonMatrix, null, 2) : 'Single facility - no comparison needed'}
+
+INSTRUCTIONS:
+1. Create a complete, final report using the structure in the system prompt
+2. Include an executive summary at the beginning
+3. Create a real comparison table with actual data
+4. Include "Analyst Picks" section
+5. Use ALL the reviews, FAQs, and amenities provided
+6. Quote specific reviews to support points
+7. Identify patterns and concerns from the FAQs
+8. Make specific recommendations based on user priorities
+9. This is the FINAL output - no summarization will happen after this`;
+};
+```
+
+3. Update the system prompt reference:
+```typescript
+system: isHealthcareFacilityReport ? HEALTHCARE_COMPREHENSIVE_PROMPT : SYSTEM_PROMPT,
+```
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+STEP 5: UPDATE ORCHESTRATOR PROGRESS TRACKING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+File: /lib/trigger/deepResearch.ts
+
+Since we're removing Step 3, update progress percentages:
+- Step 1: 0-40% (unchanged)
+- Step 2: 40-80% (was 40-60%, now includes summary work)
+- Step 3: REMOVED
+- Step 4: 80-100% (was Step 4, now Step 3)
+
+Update progress tracking:
+```typescript
+// In generateReport.ts, update progress range:
+metadata.parent.set("status", {
+  progress: 42,
+  label: "Step 2/3: Starting comprehensive report generation...",
+});
+
+// ... during generation ...
+metadata.parent.set("status", {
+  progress: 60,
+  label: "Step 2/3: Building facility profiles and comparisons...",
+});
+
+// ... near completion ...
+metadata.parent.set("status", {
+  progress: 75,
+  label: "Step 2/3: Finalizing recommendations and next steps...",
+});
+
+// Final
+metadata.parent.set("status", {
+  progress: 80,
+  label: "Step 2/3: Comprehensive report complete!",
+});
+```
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+STEP 6: ENHANCE RESEARCH DATA ENHANCEMENT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+File: /lib/trigger/deepResearch.ts
+Function: enhanceResearchData (lines ~756-842)
+
+This function needs to receive complete facility profiles:
+
+```typescript
+const enhanceResearchData = async (research: Research): Promise<Research> => {
+  // Use helper functions to prepare rich context
+  const enrichedFacilities = research.facilityData.map(facility => 
+    extractCompleteFacilityProfile(facility)
+  );
+  
+  const reviewInsights = research.facilityData.map(facility => 
+    analyzeReviewsForInsights(facility.google_reviews)
+  );
+  
+  const faqConcerns = research.facilityData.map(facility => 
+    extractConcernsFromFAQs(facility.faqs)
+  );
+  
+  // Generate insights with COMPLETE context
+  const { object: { insights } } = await generateObject({
+    model: mainModel,
+    headers: trackingHeaders,
+    prompt: `Analyze comprehensive research data and generate actionable insights.
+
+**FACILITIES ANALYZED:**
+${enrichedFacilities.map((facility, i) => `
+${facility.name}:
+- Distance: ${facility.location.distanceMiles} miles
+- Google Rating: ${facility.ratings.google.rating} (${facility.ratings.google.reviews} reviews)
+- Price Range: ${facility.pricing.formatted}
+- Total Amenities: ${facility.services.amenities.length}
+- Total Services: ${facility.services.careServices.length}
+
+REVIEW PATTERNS:
+- Common concerns: ${reviewInsights[i]?.concernsMentioned?.map(c => c.keyword).join(', ') || 'None'}
+- Common strengths: ${reviewInsights[i]?.strengthsMentioned?.map(s => s.keyword).join(', ') || 'None'}
+
+FAQ CONCERNS:
+${faqConcerns[i]?.slice(0, 3).map(faq => `- ${faq.question}`).join('\n') || '- No FAQs'}
+
+PROS: ${facility.descriptions.pros?.slice(0, 2).join('; ') || 'Not specified'}
+CONS: ${facility.descriptions.cons?.slice(0, 2).join('; ') || 'Not specified'}
+`).join('\n---\n')}
+
+**WEB RESEARCH INSIGHTS:**
+${research.learnings?.map(l => `- ${l.learning}`).join('\n') || 'No web insights'}
+
+**USER PRIORITIES:**
+- Budget: ${research.summary.budgetRange}
+- Care Type: ${research.summary.careTypeSummary}
+- Priorities: ${research.userPreferences?.priorities?.join(', ')}
+
+Generate insights that:
+1. Identify the best facility match based on ALL data
+2. Highlight specific concerns from reviews and FAQs
+3. Compare facilities to market averages
+4. Identify red flags or areas needing verification
+5. Provide specific, actionable recommendations`,
+    schema: z.object({
+      insights: z.object({
+        keyFindings: z.array(z.string()).describe("Major discoveries from all data"),
+        recommendations: z.array(z.string()).describe("Specific, actionable recommendations"),
+        riskFactors: z.array(z.string()).describe("Concerns or red flags identified"),
+        bestMatch: z.string().describe("Which facility best matches user needs and why"),
+        verificationNeeded: z.array(z.string()).describe("Information that needs verification")
+      }),
+    }),
+  });
+  
+  // Enhance the research object with complete insights
+  research.insights = {
+    ...insights,
+    keyDifferentiators: identifyKeyDifferentiators(enrichedFacilities),
+    costAnalysis: generateCostAnalysis(enrichedFacilities, research.userPreferences?.budget),
+    qualityMetrics: extractQualityMetrics(enrichedFacilities)
+  };
+  
+  return research;
+};
+```
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+TESTING & VALIDATION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+After implementing all changes:
+
+1. Test with single facility query:
+   "Atria Kew Gardens in Queens, NY"
+   - Verify all amenities appear in report
+   - Check that all reviews are quoted
+   - Ensure FAQs are analyzed
+   - Confirm executive summary is included
+
+2. Test with multiple facilities:
+   "Compare Sunrise Senior Living and Atria in ZIP 94087"
+   - Verify comparison table has real data
+   - Check Analyst Picks section appears
+   - Ensure each facility gets full profile
+
+3. Validate context propagation:
+   - Add console.log statements to verify data flow
+   - Check that helper functions return complete data
+   - Ensure prompts contain full facility profiles
+
+4. Check report completeness:
+   - Executive summary present
+   - Comparison table with real data
+   - All amenities listed (not just 5)
+   - All reviews included (not truncated)
+   - FAQs analyzed for concerns
+   - Recommendations based on actual data
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+DEBUGGING TIPS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. Use the truncator utility for logging:
+   ```typescript
+   import { logTruncated } from "../utils/truncatorV2";
+   logTruncated(enrichedFacilities, { maxStringLength: 50 });
+   ```
+
+2. Add checkpoint logs:
+   ```typescript
+   console.log(`📊 [CHECKPOINT] Facility data items:`, {
+     reviews: facility.google_reviews?.length,
+     faqs: facility.faqs?.length,
+     amenities: facility.services?.amenities?.length,
+     services: facility.services?.care_services?.length
+   });
+   ```
+
+3. Monitor prompt sizes:
+   ```typescript
+   console.log(`📏 [PROMPT SIZE] ${prompt.length} characters`);
+   ```
+
+4. Verify data at each transformation:
+   - After facilityLookup
+   - After extractCompleteFacilityProfile
+   - Before sending to AI
+   - In final report
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ROLLBACK PLAN
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+If issues arise:
+1. Keep generateSummary.ts file (don't delete)
+2. Re-enable Step 3 in deepResearchOrchestrator
+3. Revert generateReport.ts to previous version
+4. Test with known working query
+
+Git commands for safety:
+```bash
+# Create branch before changes
+git checkout -b fix/report-context-propagation
+
+# Commit each major step
+git add -A && git commit -m "Remove summary generation step"
+git add -A && git commit -m "Add facility context helpers"
+git add -A && git commit -m "Enhance question generation"
+git add -A && git commit -m "Complete report generation enhancement"
+
+# If rollback needed
+git checkout main
+```
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SUCCESS CRITERIA
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+✅ Summary step removed, report is comprehensive
+✅ All 30+ amenities appear in report (not just 5)
+✅ All reviews are included with quotes
+✅ All FAQs are analyzed for concerns
+✅ Comparison table has real data, not placeholders
+✅ Analyst Picks section with clear rationale
+✅ Executive summary included in main report
+✅ Web research insights connected to facility specifics
+✅ User priorities addressed with specific data
+✅ One AI call eliminated (cost/performance improvement)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+NOTES FOR FUTURE IMPROVEMENTS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. Consider caching enriched facility profiles
+2. Add follow-up question execution (currently generated but not used)
+3. Implement temporal analysis of reviews (trending up/down)
+4. Add image analysis from facility.media descriptions
+5. Create facility scoring algorithm based on user priorities
+6. Add competitive analysis when multiple facilities in same area
+
+Remember: The goal is to use ALL the rich data being collected, not just fragments.

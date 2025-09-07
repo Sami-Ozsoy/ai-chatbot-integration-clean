@@ -1,0 +1,450 @@
+================================================================================
+CLEANUP DUPLICATE FACILITY FORMATTING CODE - IMPLEMENTATION GUIDE
+================================================================================
+Author: Claude (2024-12-25)
+Priority: MEDIUM
+Status: TODO
+Impact: Code quality improvement, reduces ~100 lines of duplicate code
+
+================================================================================
+EXECUTIVE SUMMARY
+================================================================================
+
+The facility research pipeline has duplicate JSON formatting code in two modules:
+- lib/trigger/dataFormatting.ts (lines 11-146)
+- lib/trigger/facilityEnhancement.ts (lines 61-178)
+
+Both format facility data into JSON blocks with semantic tags for AI consumption.
+This duplication occurred during the parallel enhancement implementation when both
+functions needed similar formatting but were developed separately.
+
+This guide provides a complete plan to consolidate the duplicate code into a 
+single reusable utility function.
+
+================================================================================
+PROBLEM DIAGNOSIS
+================================================================================
+
+CURRENT DUPLICATION:
+Both files format the exact same facility data fields:
+- RATINGS block with CMS and Google ratings
+- STAFFING METRICS block with RN hours and turnover
+- INSPECTIONS block with deficiency counts
+- QUALITY MEASURES block with UTI/falls percentages
+- COMPLAINTS block with substantiated complaints
+- SERVICES block with amenities and care services
+- REVIEWS block with recent reviews
+
+DIFFERENCES:
+1. dataFormatting.ts formats multiple facilities in a loop
+2. facilityEnhancement.ts formats a single facility
+3. dataFormatting.ts includes FAQ concerns and information gaps
+4. facilityEnhancement.ts includes web learnings and user preferences
+
+ROOT CAUSE:
+Both functions were created for different purposes but needed the same 
+underlying facility formatting logic.
+
+================================================================================
+FILES TO READ FIRST
+================================================================================
+
+CRITICAL FILES (must understand before implementing):
+
+1. lib/trigger/dataFormatting.ts
+   - Current multi-facility formatter
+   - Lines 11-146 contain the formatting logic
+   - Used by generateEnrichmentQuestions in deepResearch.ts
+
+2. lib/trigger/facilityEnhancement.ts
+   - Single facility enhancement with parallel processing
+   - Lines 61-178 contain duplicate formatting logic
+   - Used by enhanceSingleFacility function
+
+3. lib/trigger/deepResearch.ts
+   - Lines 525-530: Uses formatFacilityDataAsJSON
+   - Lines 181-186: Uses enhanceSingleFacility
+   - Both need facility data formatted as JSON
+
+================================================================================
+IMPLEMENTATION STEPS
+================================================================================
+
+STEP 1: Create Core Single Facility Formatter
+----------------------------------------------
+File: lib/trigger/dataFormatting.ts
+
+ADD this new function BEFORE the existing formatFacilityDataAsJSON:
+
+```typescript
+/**
+ * Format a single facility's data as clean JSON with semantic tags
+ * This is the single source of truth for facility JSON formatting
+ * 
+ * @param facility - The enriched facility profile from extractCompleteFacilityProfile
+ * @param extras - Optional additional data to include in the formatting
+ * @returns Formatted string with JSON blocks for AI consumption
+ */
+export const formatSingleFacilityAsJSON = (
+  facility: any,
+  extras?: {
+    facilityNumber?: number;  // For "Facility 1:", "Facility 2:", etc.
+    reviewInsights?: any;     // From analyzeReviewsForInsights
+    faqConcerns?: any;        // From extractConcernsFromFAQs
+    informationGaps?: any;    // From identifyInformationGaps
+    webLearnings?: any[];     // Relevant web research findings
+    areaContext?: any;        // Market context data
+    userPreferences?: any;    // User requirements
+  }
+): string => {
+  const parts: string[] = [];
+  
+  // Header
+  if (extras?.facilityNumber) {
+    parts.push(`Facility ${extras.facilityNumber}: ${facility.name}`);
+  } else {
+    parts.push(`**FACILITY: ${facility.name}**`);
+  }
+  parts.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+  
+  // Basic Info
+  parts.push('BASIC INFO:');
+  parts.push(`- Location: ${facility.location?.fullAddress || 'N/A'} (${
+    facility.location?.distanceMiles || "N/A"
+  } miles away)`);
+  parts.push(`- Type: ${facility.type || 'N/A'}`);
+  if (facility.contact?.phone) {
+    parts.push(`- Phone: ${facility.contact.phone}`);
+  }
+  if (facility.contact?.website) {
+    parts.push(`- Website: ${facility.contact.website}`);
+  }
+  
+  // Ratings - ALWAYS include
+  parts.push('\nRATINGS:');
+  parts.push('<ratings>');
+  parts.push(JSON.stringify(facility.ratings, null, 2));
+  parts.push('</ratings>');
+  
+  // Staffing Metrics - conditional
+  if (facility.staffing) {
+    parts.push('\nSTAFFING METRICS:');
+    parts.push('<staffing>');
+    parts.push(JSON.stringify(facility.staffing, null, 2));
+    parts.push('</staffing>');
+  }
+  
+  // Inspections - conditional
+  if (facility.inspections) {
+    parts.push('\nINSPECTIONS:');
+    parts.push('<inspections>');
+    parts.push(JSON.stringify(facility.inspections, null, 2));
+    parts.push('</inspections>');
+  }
+  
+  // Quality Measures - conditional
+  if (facility.qualityMeasures) {
+    parts.push('\nQUALITY MEASURES:');
+    parts.push('<quality-measures>');
+    parts.push(JSON.stringify(facility.qualityMeasures, null, 2));
+    parts.push('</quality-measures>');
+  }
+  
+  // Complaints - conditional
+  if (facility.complaints) {
+    parts.push('\nCOMPLAINTS & PENALTIES:');
+    parts.push('<complaints>');
+    parts.push(JSON.stringify(facility.complaints, null, 2));
+    parts.push('</complaints>');
+  }
+  
+  // Ownership - conditional
+  if (facility.ownership) {
+    parts.push('\nOWNERSHIP:');
+    parts.push('<ownership>');
+    parts.push(JSON.stringify(facility.ownership, null, 2));
+    parts.push('</ownership>');
+  }
+  
+  // Pricing
+  if (facility.pricing) {
+    parts.push('\nPRICING:');
+    parts.push(`- Range: ${facility.pricing.formatted || 'Contact for pricing'}`);
+    if (facility.pricing.min) {
+      parts.push(`- Min: $${facility.pricing.min}`);
+    }
+    if (facility.pricing.max) {
+      parts.push(`- Max: $${facility.pricing.max}`);
+    }
+  }
+  
+  // Recent Reviews
+  if (facility.reviews?.length > 0) {
+    parts.push('\nRECENT REVIEWS (Last 3):');
+    parts.push('<reviews>');
+    parts.push(JSON.stringify(facility.reviews.slice(0, 3), null, 2));
+    parts.push('</reviews>');
+  }
+  
+  // Review Insights - if provided
+  if (extras?.reviewInsights) {
+    parts.push('\nREVIEW INSIGHTS:');
+    parts.push('<review-insights>');
+    parts.push(JSON.stringify(extras.reviewInsights, null, 2));
+    parts.push('</review-insights>');
+  }
+  
+  // Services & Amenities
+  if (facility.services) {
+    parts.push('\nSERVICES & AMENITIES:');
+    parts.push('<services>');
+    parts.push(JSON.stringify(
+      {
+        keyFeatures: facility.services.keyFeatures || [],
+        careServicesCount: facility.services.careServices?.length || 0,
+        careServicesSample: facility.services.careServices?.slice(0, 10) || [],
+        amenitiesCount: facility.services.amenities?.length || 0,
+        amenitiesSample: facility.services.amenities?.slice(0, 10) || [],
+        activitiesCount: facility.services.activities?.length || 0,
+        activitiesSample: facility.services.activities?.slice(0, 10) || [],
+        dining: facility.services.dining || [],
+        petPolicy: facility.services.petPolicy || null,
+      },
+      null,
+      2
+    ));
+    parts.push('</services>');
+  }
+  
+  // FAQs - if provided
+  if (extras?.faqConcerns) {
+    parts.push('\nFREQUENTLY ASKED QUESTIONS:');
+    parts.push('<faqs>');
+    parts.push(JSON.stringify(
+      Array.isArray(extras.faqConcerns) 
+        ? extras.faqConcerns.slice(0, 5) 
+        : extras.faqConcerns,
+      null,
+      2
+    ));
+    parts.push('</faqs>');
+  }
+  
+  // Pros & Cons
+  if (facility.descriptions?.pros || facility.descriptions?.cons) {
+    parts.push('\nPROS & CONS:');
+    parts.push('<pros-cons>');
+    parts.push(JSON.stringify(
+      {
+        pros: facility.descriptions.pros?.slice(0, 3) || [],
+        cons: facility.descriptions.cons?.slice(0, 3) || [],
+      },
+      null,
+      2
+    ));
+    parts.push('</pros-cons>');
+  }
+  
+  // Information Gaps - if provided
+  if (extras?.informationGaps) {
+    parts.push('\nINFORMATION GAPS:');
+    parts.push('<gaps>');
+    parts.push(JSON.stringify(extras.informationGaps, null, 2));
+    parts.push('</gaps>');
+  }
+  
+  // Web Research Findings - if provided
+  if (extras?.webLearnings && extras.webLearnings.length > 0) {
+    parts.push('\nWEB RESEARCH FINDINGS FOR THIS FACILITY:');
+    parts.push('<web-insights>');
+    parts.push(JSON.stringify(
+      extras.webLearnings.map((l: any) => 
+        typeof l === 'string' ? l : l.learning
+      ),
+      null,
+      2
+    ));
+    parts.push('</web-insights>');
+  }
+  
+  // Market Context - if provided
+  if (extras?.areaContext) {
+    parts.push('\nMARKET CONTEXT:');
+    parts.push('<market-context>');
+    parts.push(JSON.stringify(
+      {
+        avgGoogleRating: extras.areaContext.summary?.avg_google_rating,
+        avgPriceRange: extras.areaContext.price_ranges,
+        totalFacilities: extras.areaContext.summary?.total_facilities,
+      },
+      null,
+      2
+    ));
+    parts.push('</market-context>');
+  }
+  
+  // User Requirements - if provided
+  if (extras?.userPreferences) {
+    parts.push('\nUSER REQUIREMENTS:');
+    parts.push('<user-preferences>');
+    parts.push(JSON.stringify(extras.userPreferences, null, 2));
+    parts.push('</user-preferences>');
+  }
+  
+  return parts.join('\n');
+};
+```
+
+STEP 2: Refactor Existing formatFacilityDataAsJSON
+---------------------------------------------------
+File: lib/trigger/dataFormatting.ts
+
+REPLACE the entire formatFacilityDataAsJSON function (lines 11-146) with:
+
+```typescript
+/**
+ * Format multiple facilities' data as clean JSON with semantic tags
+ * Used by generateEnrichmentQuestions for web research context
+ */
+export const formatFacilityDataAsJSON = (
+  enrichedFacilities: any[],
+  reviewInsights: any[],
+  faqConcerns: any[],
+  informationGaps: any[]
+): string => {
+  return enrichedFacilities
+    .map((facility, index) => 
+      formatSingleFacilityAsJSON(facility, {
+        facilityNumber: index + 1,
+        reviewInsights: reviewInsights[index],
+        faqConcerns: faqConcerns[index],
+        informationGaps: informationGaps[index]
+      })
+    )
+    .join('\n\n');
+};
+```
+
+STEP 3: Update facilityEnhancement.ts to Use Shared Formatter
+--------------------------------------------------------------
+File: lib/trigger/facilityEnhancement.ts
+
+1. ADD import at the top (around line 9):
+```typescript
+import { formatSingleFacilityAsJSON } from "./dataFormatting";
+```
+
+2. REPLACE lines 60-178 (the entire prompt building section) with:
+
+```typescript
+  // Build focused prompt for THIS facility only using shared formatter
+  const facilityData = formatSingleFacilityAsJSON(enrichedFacility, {
+    webLearnings: relevantLearnings,
+    areaContext: areaContext,
+    userPreferences: userPreferences
+  });
+  
+  const facilityPrompt = `Analyze this specific facility and generate actionable insights.
+
+${facilityData}
+
+ANALYSIS REQUIREMENTS:
+Analyze THIS SPECIFIC FACILITY and identify:
+1. Quality Assessment: Based on CMS ratings, is this a high-quality facility?
+2. Staffing Concerns: Flag if RN hours <0.5/day or turnover >50%
+3. Safety Issues: Note if deficiencies >10 or deficiency score high
+4. Clinical Concerns: Flag high UTI (>5%), falls (>3%), or restraint use (>2%)
+5. Red Flags: Identify substantiated complaints, fines, or ownership changes
+6. Value Assessment: Does quality justify the price for this specific facility?
+7. Fit for User: How well does this facility match user priorities?
+8. Key Strengths: What makes this facility stand out positively?
+9. Key Concerns: What are the main risks or downsides?
+10. Questions to Ask: What should families verify during a visit?`;
+```
+
+================================================================================
+TESTING & VALIDATION
+================================================================================
+
+1. TEST DATA FORMATTING CONSISTENCY
+   - Run the pipeline with 3 facilities
+   - Check console logs to verify JSON formatting is identical
+   - Verify all expected fields are present
+
+2. TEST BOTH USE CASES
+   - Test generateEnrichmentQuestions (uses formatFacilityDataAsJSON)
+   - Test enhanceSingleFacility (uses formatSingleFacilityAsJSON)
+   - Ensure both produce correctly formatted prompts
+
+3. VERIFY NO REGRESSION
+   - Run the full research pipeline
+   - Confirm facility enhancements still work in parallel
+   - Check that web research questions are still generated properly
+
+4. CHECK HELICONE LOGS
+   - Verify prompts contain all expected JSON blocks
+   - Ensure CMS data, staffing, inspections are all present
+   - Confirm extras (web learnings, user preferences) appear when provided
+
+================================================================================
+EXPECTED OUTCOMES
+================================================================================
+
+BEFORE:
+- 2 files with ~100 lines of duplicate formatting code
+- Maintenance burden: changes needed in 2 places
+- Risk of divergence over time
+
+AFTER:
+- Single source of truth for facility JSON formatting
+- ~100 lines of code removed
+- Easier to maintain and extend
+- Consistent formatting across all use cases
+- More flexible with optional extras parameter
+
+CODE REDUCTION:
+- dataFormatting.ts: Reduces from ~146 lines to ~50 lines
+- facilityEnhancement.ts: Reduces formatting section from ~118 lines to ~15 lines
+- Net reduction: ~100 lines
+
+================================================================================
+VERIFICATION CHECKLIST
+================================================================================
+
+□ Read all three critical files to understand current implementation
+□ Create formatSingleFacilityAsJSON function with extras parameter
+□ Test single facility formatting with various extras combinations
+□ Refactor formatFacilityDataAsJSON to use new function
+□ Update facilityEnhancement.ts to use shared formatter
+□ Remove all duplicate formatting code
+□ Test generateEnrichmentQuestions still works
+□ Test enhanceSingleFacility still works
+□ Verify parallel enhancement still processes correctly
+□ Check that all JSON blocks appear in AI prompts
+□ Confirm no data is lost in refactoring
+
+================================================================================
+COMMON PITFALLS TO AVOID
+================================================================================
+
+1. DON'T forget to handle undefined/null values safely
+2. DON'T lose any conditional blocks (staffing, inspections, etc.)
+3. DON'T change the JSON structure - AI expects current format
+4. DON'T forget to test both use cases thoroughly
+5. DON'T mix up facility number vs facility name in headers
+
+================================================================================
+SUCCESS CRITERIA
+================================================================================
+
+✅ All duplicate code removed
+✅ Single formatSingleFacilityAsJSON function handles all cases
+✅ Both formatters use the shared function
+✅ No regression in functionality
+✅ Code is more maintainable
+✅ Optional extras parameter provides flexibility
+✅ ~100 lines of code removed
+
+================================================================================
+END OF IMPLEMENTATION GUIDE
+================================================================================

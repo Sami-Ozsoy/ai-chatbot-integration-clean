@@ -1,0 +1,107 @@
+# Intelligent Question Generation & Category Simplification Implementation
+Date: 2025-08-22
+Files Modified: lib/trigger/deepResearch.ts, lib/trigger/generateReport.ts
+
+## Changes Made
+
+### 1. Replaced Keyword-Based Query Generation with LLM-Powered Questions
+BEFORE: Generated keyword searches like "Atria Kew Gardens recent reviews complaints 2025"
+AFTER: Generates proper questions like "What are recent families saying about the quality of care at Atria Kew Gardens?"
+
+WHY: The evaluation step asked "does this answer the query" but the "query" was keyword soup, making evaluation meaningless.
+
+IMPLEMENTATION:
+- Added generateEnrichmentQuestions() function using generateObject with structured schema
+- Takes facility data, user preferences, location context as input
+- Returns 5-8 specific, actionable questions that web search can actually answer
+- Each question includes rationale for why it matters to families
+
+### 2. Simplified Categories from 6 to 4 Family-Focused Categories
+REMOVED: regulatoryUpdates, marketInsights, alternativeOptions, market_context
+KEPT: facility_quality, safety_compliance, costs_pricing, family_experience
+
+WHY: Original categories were too technical/overwhelming. Reports should be "short and sweet" for families making care decisions.
+
+TYPE CHANGES:
+- enrichmentData object updated from currentNews/regulatoryUpdates/marketInsights/alternativeOptions
+- Now uses facilityQuality/safetyCompliance/costsPricing/familyExperience
+- Question generation enum reduced to 4 essential categories
+
+### 3. Updated Report Generation
+- Removed regulatory sections from healthcare report templates
+- Simplified web enrichment display to 4 clear categories
+- Enhanced category descriptions to be family-friendly
+
+## Benefits Achieved
+- Proper questions work with existing evaluation logic
+- Shorter, more digestible reports focused on family needs
+- Better question quality leads to more valuable insights
+- Cleaner architecture with fewer, clearer categories
+
+## What to Watch Out For - Maintenance & Future Development
+
+### 1. Category System Consistency
+CRITICAL: Any new category additions must be updated in THREE places:
+- deepResearch.ts: enrichmentData type definition (line ~37)
+- deepResearch.ts: generateEnrichmentQuestions schema enum (line ~549)  
+- generateReport.ts: report template enrichment section (line ~131)
+
+### 2. Question Quality Monitoring
+The LLM-generated questions are the foundation of the entire system. Monitor:
+- Are questions specific enough to generate actionable results?
+- Do questions avoid being too broad or too narrow?
+- Are questions properly categorized by the LLM?
+
+BAD QUESTION: "Tell me about Sunrise Senior Living"
+GOOD QUESTION: "What are families saying about staffing levels and response times at Sunrise Senior Living in 2024-2025?"
+
+### 3. Storage Logic Incomplete
+CURRENT: All search results go to facilityQuality category (line ~649)
+FUTURE: Need to implement proper categorization based on generated question categories
+
+TODO: Create category mapping from question.category → enrichmentData storage
+
+### 4. Evaluation Compatibility
+The existing evaluateResult() function now works properly with real questions.
+If you modify question generation, ensure questions remain:
+- Answerable by web search results
+- Specific enough for relevance evaluation
+- Clear enough for learning extraction
+
+### 5. Schema Evolution
+If you add new question categories:
+1. Update the z.enum in generateEnrichmentQuestions
+2. Add corresponding field to enrichmentData type
+3. Update generateReport.ts enrichment display
+4. Update storage logic in executeEnrichmentResearch
+
+### 6. Performance Considerations
+Each question now requires:
+- 1 LLM call for generation (shared across all questions)
+- 2 web searches per question (via searchWebTask)
+- 1 LLM call per search result for evaluation
+- 1 LLM call per relevant result for learning extraction
+
+Monitor: Total LLM calls can be 20-40 per report depending on question count and result relevance.
+
+### 7. Question Generation Prompt Evolution
+The prompt in generateEnrichmentQuestions() is crucial. When modifying:
+- Keep focus on "gaps NOT covered by database"
+- Maintain family decision-making focus
+- Ensure questions are specific to found facilities
+- Test with various facility types and locations
+
+## Future Improvements Recommended
+1. Implement proper category-based storage using question.category metadata
+2. Add category-specific evaluation criteria
+3. Consider reducing question count if LLM costs become prohibitive
+4. Add category-based learning extraction for more targeted insights
+
+## Testing Recommendations
+Test with various scenarios:
+- Facilities found vs. no facilities found
+- Different care types (assisted living, skilled nursing, etc.)
+- Various locations (urban vs. rural)
+- Different user priorities
+
+Verify questions remain family-focused and actionable across all scenarios.

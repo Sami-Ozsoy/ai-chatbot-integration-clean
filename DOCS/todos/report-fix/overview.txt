@@ -1,0 +1,195 @@
+⏺ Looking at your detailed analysis, you've identified critical issues in the context propagation. The
+  system is collecting incredibly rich data but only passing tiny fragments to the AI models. Let me
+  analyze this from both user and engineering perspectives:
+
+  User Perspective - What They Want in the Report:
+
+  1. One comprehensive document they can share with family members
+  2. Clear facility comparison table with actual data (not placeholders)
+  3. Best picks section with clear rationale (closest, best overall, best value)
+  4. All the details they need to make a decision (not summaries of summaries)
+  5. Actionable insights based on their specific priorities
+  6. Red flags or concerns clearly highlighted
+  7. Contact info and next steps readily available
+
+  Engineering Analysis - Current Problems:
+
+  Problem 1: Rich Data Wasted
+
+  You're collecting:
+  - 5 detailed Google reviews with timestamps
+  - 6 FAQs addressing common concerns
+  - 14 images with captions
+  - 30+ amenities (only showing 5)
+  - Detailed pros/cons lists
+  - Dining options (7 items)
+  - Activities (12 items)
+  - Full pricing structure
+
+  But only passing: name, basic rating, 5 amenities, price range
+
+  Problem 2: Lost Context Between Steps
+
+  - Web search generates follow-up questions → never pursued
+  - Learnings extracted from web → not connected to facility specifics
+  - FAQs hint at concerns → not used to guide research
+  - Reviews mention specific issues → not highlighted in reports
+
+  Problem 3: Redundant Summary Step
+
+  The summary step is actually harmful because:
+  - It loses detail from the comprehensive report
+  - Creates another AI call that can hallucinate
+  - Doesn't have access to the original rich data
+  - Tries to create comparison tables without actual data
+
+  Comprehensive Improvement Plan:
+
+  Phase 1: Eliminate Summary Step & Enhance Report Generation
+
+  Remove generateSummary task entirely and enhance generateReport to produce the complete final output
+  including:
+  - Executive summary section
+  - Detailed facility profiles
+  - Comparison table (when multiple facilities)
+  - Best picks (Closest, Best Overall, Best Value)
+  - Recommendations and next steps
+
+  Phase 2: Enrich Context Throughout Pipeline
+
+  A. Question Generation Enhancement
+
+  // Include in prompt:
+  - All 5 Google reviews with specific quotes
+  - All 6 FAQs (these reveal what families actually ask about!)
+  - Pros/cons lists (reveal known issues)
+  - Full amenities/services lists
+  - Specific pricing tiers and what's included
+  - Recent review timestamps (to ask about recent changes)
+
+  B. Research Enhancement Context
+
+  // Pass complete facility profiles including:
+  - All database fields (not truncated)
+  - All web search results (not just learnings)
+  - Question-to-answer mappings
+  - Identified information gaps
+  - User priority alignment scores
+
+  C. Report Generation Complete Context
+
+  // Provide everything:
+  facilityCompleteProfile: {
+    basicInfo: {...},
+    allReviews: [...], // All 5 reviews with dates
+    faqs: [...], // All 6 FAQs
+    descriptions: { long, short, pros, cons },
+    fullAmenities: [...], // All 30+ amenities
+    fullServices: [...], // All services
+    dining: [...], // All dining options
+    activities: [...], // All activities
+    media: [...], // Image descriptions
+    pricing: { detailed breakdown },
+  }
+  webResearchComplete: {
+    searchResults: [...], // Full content, not previews
+    learnings: [...], // With source mapping
+    followUpQuestions: [...], // Track which were answered
+    gapsIdentified: [...], // What we couldn't find
+  }
+
+  Phase 3: Structured Report Generation
+
+  Modify generateReport to create the complete final document:
+
+  const HEALTHCARE_FINAL_REPORT_PROMPT = `
+  Generate a comprehensive, ready-to-share healthcare facility report with these sections:
+
+  1. EXECUTIVE SUMMARY
+     - Brief overview of research conducted
+     - Key findings about [facility names]
+     - Top recommendation with rationale
+     - Budget alignment assessment
+
+  2. FACILITY COMPARISON TABLE
+     [Use actual data provided - no placeholders]
+     Columns: Name | Distance | Google Rating | Price Range | Key Strengths | Concerns
+     
+  3. DETAILED FACILITY PROFILE
+     For each facility include:
+     - Overview with all ratings and reviews
+     - Complete amenities and services lists
+     - Pricing breakdown and what's included
+     - Recent family feedback (quote actual reviews)
+     - Common questions (from FAQs)
+     - Pros and cons analysis
+     
+  4. ANALYST PICKS
+     - Closest: [Name] - [actual distance] miles - [specific reasons]
+     - Best Overall: [Name] - [specific strengths from data]
+     - Best Value: [Name] - [price vs amenities analysis]
+     
+  5. WEB INTELLIGENCE INSIGHTS
+     - Recent developments about facilities
+     - Family experiences not in reviews
+     - Pricing clarity and hidden costs
+     - Staff and management insights
+     
+  6. AREAS OF CONCERN
+     - Based on reviews mentioning: [specific issues]
+     - Based on FAQs asking about: [specific concerns]
+     - Based on web research: [recent issues]
+     
+  7. RECOMMENDED NEXT STEPS
+     - Specific questions to ask (based on gaps and concerns)
+     - Documents to request
+     - What to look for during visits
+     - Contact information for each facility
+
+  [Use ALL the provided data - reviews, FAQs, amenities, etc.]
+  `;
+
+  Phase 4: Data Structure Improvements
+
+  Create helper functions to prepare rich context:
+
+  function prepareEnrichedFacilityContext(facilityData: any) {
+    return {
+      profile: extractCompleteProfile(facilityData),
+      reviewInsights: analyzeReviews(facilityData.google_reviews),
+      faqConcerns: extractConcernsFromFAQs(facilityData.faqs),
+      amenityCategories: categorizeAmenities(facilityData.services),
+      pricingAnalysis: analyzePricingStructure(facilityData.pricing),
+      strengthsAndWeaknesses: {
+        strengths: facilityData.descriptions?.pros || [],
+        weaknesses: facilityData.descriptions?.cons || [],
+        fromReviews: extractSentimentFromReviews(facilityData.google_reviews)
+      }
+    };
+  }
+
+  function createInformationGapAnalysis(known: any, needed: string[]) {
+    return {
+      missing: needed.filter(item => !known[item]),
+      outdated: identifyOutdatedInfo(known),
+      contradictions: findContradictions(known),
+      questionsToAsk: generateQuestionsFromGaps(missing)
+    };
+  }
+
+  Implementation Priority:
+
+  1. First: Eliminate generateSummary - modify deepResearchOrchestrator to skip this step
+  2. Second: Enhance generateReport to produce the complete final document
+  3. Third: Pass complete facility data to all prompt generations
+  4. Fourth: Add structured context helpers for better data organization
+
+  This approach will:
+  - Reduce AI calls (better cost/performance)
+  - Eliminate information loss between steps
+  - Produce richer, more accurate reports
+  - Actually use the wealth of data you're collecting
+  - Give families the comprehensive information they need
+
+  The key insight is: Don't summarize, comprehensively organize. Users want all the details, just
+  well-structured and easy to navigate.

@@ -1,0 +1,246 @@
+# Healthcare Facility Pipeline: Data Flow & Field Extraction Fixes
+
+## PROBLEM SUMMARY
+
+The healthcare facility research pipeline successfully retrieves complete, rich facility data from the Supabase database but fails to extract and display this data in AI prompts due to incorrect field path mappings. This results in prompts showing "Address not available", "No Google rating available", "No amenities data" despite the underlying data being perfect.
+
+## ROOT CAUSE ANALYSIS
+
+### What We Found
+Through comprehensive debugging logs, we discovered:
+
+1. **Database Integration Works Perfectly**: The `facilityLookup.ts` task successfully calls Supabase RPC functions and retrieves complete facility records with all necessary data.
+
+2. **Data Structure is Correct**: The facility objects contain all required information in the correct nested structure.
+
+3. **Field Extraction Logic is Wrong**: The prompt generation functions use outdated/incorrect field paths that don't match the actual data structure returned by the database.
+
+### Evidence from Logs
+
+**✅ CORRECT Data Retrieved:**
+```json
+{
+  "basic_info": { 
+    "name": "Atria Kew Gardens",
+    "type": "assisted_living" 
+  },
+  "location": { 
+    "address_full": "117-01 84th Ave, Richmond Hill, NY 11418, USA",
+    "street": "117-01 84th Ave",
+    "city": "Richmond Hill",
+    "state": "NY",
+    "zip": "11418"
+  },
+  "ratings": { 
+    "google_rating": 4.3, 
+    "google_reviews": 57 
+  },
+  "contact": { 
+    "phone": "(718) 441-0300" 
+  },
+  "pricing": { 
+    "formatted": "$4,795 - $10,495" 
+  },
+  "services": { 
+    "key_features": ["Memory Care", "Pet Friendly", "24-Hour Supervision"],
+    "care_services": ["12-16 hour nursing", "24-hour call system", ...]
+  }
+}
+```
+
+**❌ INCORRECT Field Extraction Attempts:**
+```
+🏥 [DEBUG] Facility 1 field extraction:
+  - basic_info?.address?.full: undefined          // WRONG PATH
+  - google?.rating: undefined                     // WRONG PATH  
+  - amenities: undefined                          // WRONG PATH
+  - facility_name: undefined                     // WRONG PATH
+
+✅ CORRECT Paths Found:
+  - basic_info?.name: Atria Kew Gardens          // WORKS
+  - location?.address_full: [correct address]    // WORKS
+  - ratings?.google_rating: 4.3                  // WORKS
+  - services?.key_features: [amenities array]    // WORKS
+```
+
+## SPECIFIC FIXES NEEDED
+
+### File: `lib/trigger/deepResearch.ts`
+**Function: `generateEnrichmentQuestions`** (lines ~501-507)
+
+**WRONG:**
+```javascript
+const facilitiesContext = research.facilityData.map((facility: any, index: number) => {
+  return `Facility ${index + 1}: ${facility.basic_info?.name || facility.facility_name || 'Unknown Name'}
+- Location: ${facility.basic_info?.address?.full || facility.address_full || 'Address not available'}
+- Type: ${facility.basic_info?.facility_type || facility.facility_type || 'Type not specified'}
+- Google Rating: ${facility.google?.rating ? `${facility.google.rating} ⭐ (${facility.google.reviews} reviews)` : 'No Google rating available'}
+- Key Amenities: ${facility.amenities ? (Array.isArray(facility.amenities) ? facility.amenities.slice(0, 5).join(', ') : 'Amenities available') : 'No amenities data'}`;
+});
+```
+
+**CORRECT:**
+```javascript
+const facilitiesContext = research.facilityData.map((facility: any, index: number) => {
+  const name = facility.basic_info?.name || 'Unknown Name';
+  const address = facility.location?.address_full || 'Address not available';
+  const type = facility.basic_info?.type || 'Type not specified';
+  const phone = facility.contact?.phone || 'Phone not available';
+  const googleRating = facility.ratings?.google_rating || null;
+  const googleReviews = facility.ratings?.google_reviews || null;
+  const amenities = facility.services?.key_features || null;
+  const pricing = facility.pricing?.formatted || 'No pricing data';
+  
+  return `Facility ${index + 1}: ${name}
+- Location: ${address}
+- Type: ${type}
+- Phone: ${phone}
+- Google Rating: ${googleRating ? `${googleRating} ⭐ (${googleReviews} reviews)` : 'No Google rating available'}
+- Key Amenities: ${amenities ? (Array.isArray(amenities) ? amenities.slice(0, 5).join(', ') : 'Amenities available') : 'No amenities data'}
+- Pricing: ${pricing}`;
+});
+```
+
+### File: `lib/trigger/generateReport.ts`
+**Function: `generateHealthcareFacilityPrompt`** (lines ~99-109)
+
+**WRONG:**
+```javascript
+${facilityData.map((facility: any, index: number) => `
+Facility ${index + 1}: ${facility.basic_info?.name || facility.facility_name || 'Unknown Name'}
+- Location: ${facility.basic_info?.address?.full || facility.address_full || 'Address not available'}
+- Google Rating: ${facility.google?.rating ? `${facility.google.rating} ⭐ (${facility.google.reviews} reviews)` : 'No Google rating available'}
+- Phone: ${facility.basic_info?.phone_number || facility.phone_number || 'Phone not available'}
+- Amenities: ${facility.amenities ? (Array.isArray(facility.amenities) ? facility.amenities.slice(0, 8).join(', ') : 'Amenities data available') : 'No amenities data'}
+- Services: ${facility.services ? (Array.isArray(facility.services.care_services) ? facility.services.care_services.slice(0, 6).join(', ') : 'Services data available') : 'No services data'}
+`).join('\\n')}
+```
+
+**CORRECT:**
+```javascript
+${facilityData.map((facility: any, index: number) => {
+  const name = facility.basic_info?.name || 'Unknown Name';
+  const address = facility.location?.address_full || 'Address not available';
+  const type = facility.basic_info?.type || 'Type not specified';
+  const phone = facility.contact?.phone || 'Phone not available';
+  const googleRating = facility.ratings?.google_rating || null;
+  const googleReviews = facility.ratings?.google_reviews || null;
+  const cmsData = facility.cms_data || null;
+  const amenities = facility.services?.key_features || null;
+  const services = facility.services?.care_services || null;
+  const pricing = facility.pricing?.formatted || 'No pricing data';
+  
+  return `
+Facility ${index + 1}: ${name}
+- Location: ${address}
+- Type: ${type}
+- Google Rating: ${googleRating ? `${googleRating} ⭐ (${googleReviews} reviews)` : 'No Google rating available'}
+- Phone: ${phone}
+- CMS Data: ${cmsData ? `Overall Rating: ${cmsData.overall_rating} ⭐, Health Inspection: ${cmsData.health_inspection_rating} ⭐` : 'No CMS data (not a skilled nursing facility)'}
+- Amenities: ${amenities ? (Array.isArray(amenities) ? amenities.slice(0, 8).join(', ') : 'Amenities data available') : 'No amenities data'}
+- Services: ${services ? (Array.isArray(services) ? services.slice(0, 6).join(', ') : 'Services data available') : 'No services data'}
+- Pricing: ${pricing}
+`;
+}).join('\\n')}
+```
+
+## DATABASE SCHEMA REFERENCE
+
+For future reference, the enriched facility data structure from Supabase is:
+
+```typescript
+interface FacilityData {
+  basic_info: {
+    id: string;
+    name: string;           // ← USE THIS for facility name
+    type: string;           // ← USE THIS for facility type  
+    slug: string;
+    operational_status: string;
+  };
+  location: {
+    street: string;
+    city: string;
+    state: string;
+    zip: string;
+    address_full: string;   // ← USE THIS for full address
+    coordinates: { lat: number; lng: number };
+  };
+  contact: {
+    phone: string;          // ← USE THIS for phone number
+    website: string;
+  };
+  ratings: {
+    google_rating: number;  // ← USE THIS for Google rating
+    google_reviews: number; // ← USE THIS for review count
+    cms_rating: number | null;
+  };
+  pricing: {
+    min: number;
+    max: number;
+    formatted: string;      // ← USE THIS for pricing display
+  };
+  services: {
+    key_features: string[]; // ← USE THIS for amenities/features
+    care_services: string[]; // ← USE THIS for care services
+    amenities: string[];
+    activities: string[];
+    dining: string[];
+    pet_policy: string[];
+    types_of_care: string[];
+  };
+  cms_data: {
+    overall_rating: number;
+    health_inspection_rating: number;
+  } | null;
+  google_data: { /* additional Google data */ };
+  descriptions: { 
+    pros: string[]; 
+    cons: string[]; 
+    short: string; 
+    long: string; 
+  };
+  // ... other fields
+}
+```
+
+## WHY THIS HAPPENED
+
+1. **Schema Evolution**: The database schema was updated to use an "enriched" structure with better organization, but the field extraction logic wasn't updated to match.
+
+2. **Multiple Field Paths**: The code tries multiple fallback paths (e.g., `facility.basic_info?.name || facility.facility_name || 'Unknown Name'`), but some of the fallback paths are incorrect or outdated.
+
+3. **Nested Structure Mismatch**: The code looks for flat properties like `facility.amenities` when the data is actually nested under `facility.services.key_features`.
+
+## TESTING VERIFICATION
+
+After implementing these fixes, the prompts should display:
+
+```
+Facility 1: Atria Kew Gardens
+- Location: 117-01 84th Ave, Richmond Hill, NY 11418, USA
+- Type: assisted_living
+- Phone: (718) 441-0300  
+- Google Rating: 4.3 ⭐ (57 reviews)
+- Key Amenities: Memory Care, Pet Friendly, 24-Hour Supervision, Wheelchair Accessible, Skilled Nursing
+- Services: 12-16 hour nursing, 24-hour call system, Activities of daily living assistance, Ambulatory care, Assistance with bathing, Assistance with dressing
+- Pricing: $4,795 - $10,495
+```
+
+Instead of the current broken display:
+
+```
+Facility 1: Atria Kew Gardens
+- Location: Address not available
+- Type: Type not specified  
+- Google Rating: No Google rating available
+- Key Amenities: No amenities data
+```
+
+## IMPLEMENTATION STEPS
+
+1. **Update generateEnrichmentQuestions function** in `lib/trigger/deepResearch.ts`
+2. **Update generateHealthcareFacilityPrompt function** in `lib/trigger/generateReport.ts`  
+3. **Test with "Atria Kew Gardens in Queens, NY"** to verify all data displays correctly
+4. **Remove debugging logs** once fixes are confirmed working
+
+The underlying data pipeline is perfect - this is purely a field mapping/extraction issue that can be fixed with the above path corrections.

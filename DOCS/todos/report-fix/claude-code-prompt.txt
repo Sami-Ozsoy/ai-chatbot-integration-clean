@@ -1,0 +1,198 @@
+===============================================================================
+PROMPT FOR NEW CLAUDE CODE INSTANCE - HEALTHCARE REPORT IMPROVEMENT PROJECT
+===============================================================================
+
+Hello! I need you to implement critical improvements to our healthcare facility research pipeline. The system currently collects rich data but only passes fragments to AI models, resulting in poor quality reports.
+
+===============================================================================
+STEP 1: UNDERSTAND THE SYSTEM (Read in this order)
+===============================================================================
+
+Please read these files to understand the current architecture:
+
+1. @DOCS/HEALTHCARE_RESEARCH_PIPELINE_GUIDE.md
+   - Complete system overview and architecture
+   - Understand the 4-step pipeline flow
+   - Note the data structures being passed between steps
+
+2. @lib/trigger/deepResearch.ts
+   - Main orchestrator that coordinates all steps
+   - Pay attention to deepResearchOrchestrator (lines 73-308)
+   - Note generateEnrichmentQuestions function (lines 508-605)
+   - See how data flows through the pipeline
+
+3. @lib/trigger/facilityLookup.ts
+   - Database query component
+   - Note the rich data structure returned (FAQs, reviews, amenities, etc.)
+
+4. @lib/trigger/generateReport.ts
+   - Report generation with AI
+   - Note the HEALTHCARE_SYSTEM_PROMPT
+   - See generateHealthcareFacilityPrompt function
+
+5. @lib/trigger/generateSummary.ts
+   - Summary generation (TO BE REMOVED)
+   - Currently loses data and creates redundancy
+
+===============================================================================
+STEP 2: READ THE IMPLEMENTATION GUIDE
+===============================================================================
+
+Read @DOCS/todos/report-fix/implementation-guide.txt
+
+This comprehensive guide provides:
+- Exact line numbers and code changes needed
+- Step-by-step implementation order
+- Complete helper function implementations
+- Testing procedures and success criteria
+
+Key sections to focus on:
+- STEP 1: Remove Summary Generation Step (simplest, do first)
+- STEP 2: Create Facility Context Helper Functions (new file needed)
+- STEP 3: Enhance Question Generation (major improvement)
+- STEP 4: Enhance Report Generation (create comprehensive final report)
+
+===============================================================================
+STEP 3: IMPLEMENT THE CHANGES
+===============================================================================
+
+Follow this exact order:
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+TASK 1: Remove the redundant summary step
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. Edit @lib/trigger/deepResearch.ts:
+   - Comment out/remove Step 3 (lines 196-218)
+   - Remove generateSummary import
+   - In Step 4, use reportContent directly instead of summaryContent
+   - Update return statement to remove summary field
+
+2. Update progress tracking:
+   - Step 1: 0-40% (unchanged)
+   - Step 2: 40-80% (expanded from 40-60%)
+   - Step 3 (PDF): 80-100% (was Step 4)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+TASK 2: Create facility context helper functions
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. Create new file @lib/trigger/facilityContextHelpers.ts
+2. Copy the complete helper function implementations from implementation-guide.txt STEP 2
+3. These functions extract ALL facility data (not just fragments):
+   - extractCompleteFacilityProfile()
+   - analyzeReviewsForInsights()
+   - extractConcernsFromFAQs()
+   - identifyInformationGaps()
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+TASK 3: Enhance question generation with full context
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. Edit @lib/trigger/deepResearch.ts generateEnrichmentQuestions function:
+   - Import the new helper functions
+   - Replace the simple facilitiesContext with rich extracted data
+   - Include ALL reviews, FAQs, amenities (not just 5)
+   - Use the enhanced prompt from implementation-guide.txt STEP 3
+
+Current problem: Only passes name, rating, 5 amenities
+Goal: Pass ALL 30+ amenities, all reviews, all FAQs, pros/cons, etc.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+TASK 4: Create comprehensive final report (no summary after)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. Edit @lib/trigger/generateReport.ts:
+   - Update HEALTHCARE_SYSTEM_PROMPT to HEALTHCARE_COMPREHENSIVE_PROMPT
+   - Include executive summary, comparison tables, and recommendations IN the report
+   - Rewrite generateHealthcareFacilityPrompt to pass COMPLETE facility data
+   - Use the enhanced prompt from implementation-guide.txt STEP 4
+
+The report must now include:
+- Executive Summary (was in separate summary step)
+- Facility Comparison Table with REAL data
+- Analyst Picks (Closest, Best Overall, Best Value)
+- ALL amenities and services (not truncated)
+- ALL reviews with quotes
+- ALL FAQs analyzed
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+TASK 5: Update enhanceResearchData function
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. Edit @lib/trigger/deepResearch.ts enhanceResearchData function:
+   - Use helper functions to prepare rich context
+   - Pass complete facility profiles to AI
+   - Include review patterns and FAQ concerns
+   - Use the enhanced implementation from STEP 6
+
+===============================================================================
+STEP 4: TEST YOUR CHANGES
+===============================================================================
+
+Test with these queries:
+
+1. Single facility test:
+   ```
+   "Atria Kew Gardens in Queens, NY"
+   ```
+   Verify:
+   - ALL 30+ amenities appear (not just 5)
+   - ALL reviews are quoted
+   - FAQs are analyzed for concerns
+   - Executive summary included in main report
+
+2. Multiple facilities test:
+   ```
+   "Compare Sunrise Senior Living and Atria in ZIP 94087"
+   ```
+   Verify:
+   - Comparison table has real data (not placeholders)
+   - Analyst Picks section appears
+   - Each facility gets complete profile
+
+===============================================================================
+EXPECTED RESULTS
+===============================================================================
+
+After implementation, the system should:
+
+✅ Generate richer, more targeted research questions based on facility-specific data
+✅ Produce comprehensive reports with ALL collected data
+✅ Include executive summaries and comparison tables in the main report
+✅ Eliminate the redundant summary step (one less AI call)
+✅ Use reviews, FAQs, and amenities to identify concerns and patterns
+✅ Provide specific recommendations based on actual facility data
+
+===============================================================================
+KEY PROBLEMS YOU'RE SOLVING
+===============================================================================
+
+1. **Data Waste**: System collects 30+ amenities but only shows 5
+2. **Lost Context**: FAQs and reviews not used to guide research
+3. **Redundant Summary**: Extra AI call that loses information
+4. **Generic Questions**: Web search questions not facility-specific
+5. **Placeholder Tables**: Comparison tables without real data
+
+===============================================================================
+ADDITIONAL CONTEXT
+===============================================================================
+
+- Read @DOCS/todos/report-fix/parallel-optimization-addendum.txt for performance improvements (already implemented web search parallelization)
+- The system uses Trigger.dev for task orchestration
+- Progress tracking is important for UI updates
+- Use the truncatorV2 utility for logging large objects
+
+===============================================================================
+START HERE
+===============================================================================
+
+1. First, read the files in STEP 1 to understand the system
+2. Then read the implementation guide
+3. Start with TASK 1 (removing summary step) - it's the simplest
+4. Test after each major change
+5. Use console.log liberally to verify data flow
+
+The implementation guide has exact line numbers and code snippets. Follow it carefully, and the improvements will transform the quality of the healthcare facility reports.
+
+Good luck! The key is to ensure ALL the rich data collected actually makes it to the AI models and final report.
